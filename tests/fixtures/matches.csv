@@ -1,0 +1,6 @@
+Div,Date,HomeTeam,AwayTeam,FTHG,FTAG,FTR,HTHG,HTAG,HTR
+E0,16/08/2024,Alpha,Beta,2,1,H,1,0,H
+E0,17/08/2024,Gamma,Alpha,0,0,D,0,1,A
+E0,18/08/2024,Beta,Gamma,1,2,A,1,0,H
+E0,19/08/2024,Alpha,Gamma,3,1,H,2,0,H
+E0,20/08/2024,Beta,Alpha,0,1,A,0,0,D
