@@ -8,7 +8,15 @@ from typing import Any
 
 from duckask import __version__
 from duckask.ambiguity import HINT, find_vague_words, warning_for
-from duckask.format import dumps, render_table, saved_percent, token_line
+from duckask.format import (
+    clean_counted,
+    counted_line,
+    dumps,
+    render_table,
+    saved_percent,
+    source_label,
+    token_line,
+)
 from duckask.loader import LoadError, load_source
 from duckask.safety import UnsafeQueryError, ensure_readonly
 from duckask.tokens import ENCODING_NAME, count_tokens
@@ -75,11 +83,12 @@ def cmd_info(source: str, as_json: bool) -> int:
         con.close()
 
 
-def cmd_sql(source: str, sql: str, limit: int, as_json: bool) -> int:
+def cmd_sql(source: str, sql: str, limit: int, as_json: bool, counted: str) -> int:
     warning = warning_for(sql)
     try:
         safe_sql = ensure_readonly(sql)
-    except UnsafeQueryError as exc:
+        counted_text = clean_counted(counted)
+    except (UnsafeQueryError, ValueError) as exc:
         if as_json:
             _print(dumps({"error": str(exc)}))
         else:
@@ -89,18 +98,27 @@ def cmd_sql(source: str, sql: str, limit: int, as_json: bool) -> int:
     con, display, text = load_source(source)
     try:
         full_tokens = count_tokens(text)
+        rows_scanned = _row_count(con)
+        source_name = source_label(display)
+        note = counted_line(counted_text, rows_scanned, source_name)
         result = con.execute(safe_sql)
         columns = [d[0] for d in result.description] if result.description else []
         fetched = result.fetchmany(limit + 1)
         truncated = len(fetched) > limit
         rows = fetched[:limit]
         table = render_table(columns, rows)
-        answer_body = dumps(
-            {
-                "columns": columns,
-                "rows": [dict(zip(columns, row)) for row in rows],
-            }
-        ) if as_json else table
+        row_dicts = [dict(zip(columns, row)) for row in rows]
+        answer_body = (
+            dumps(
+                {
+                    "columns": columns,
+                    "rows": row_dicts,
+                    "counted_line": note,
+                }
+            )
+            if as_json
+            else f"{table}\n{note}"
+        )
         answer_tokens = count_tokens(answer_body)
         summary = token_line(full_tokens, answer_tokens)
         payload = {
@@ -110,13 +128,17 @@ def cmd_sql(source: str, sql: str, limit: int, as_json: bool) -> int:
             "truncated": truncated,
             "row_count": len(rows),
             "columns": columns,
-            "rows": [dict(zip(columns, row)) for row in rows],
+            "rows": row_dicts,
             "full_file_tokens": full_tokens,
             "answer_tokens": answer_tokens,
             "saved_percent": round(saved_percent(full_tokens, answer_tokens), 3),
             "token_line": summary,
             "encoding": ENCODING_NAME,
             "warning": warning,
+            "counted": counted_text,
+            "rows_scanned": rows_scanned,
+            "source_name": source_name,
+            "counted_line": note,
         }
         if as_json:
             _print(dumps(payload))
@@ -127,6 +149,7 @@ def cmd_sql(source: str, sql: str, limit: int, as_json: bool) -> int:
         _print(table)
         if truncated:
             print(f"(showing {limit} rows; raise --limit to see more)")
+        print(note)
         print(summary)
         return 0
     except Exception as exc:
@@ -179,6 +202,11 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("file", help="CSV, XLSX, or Google Sheets URL")
     sql.add_argument("query", help="SELECT or WITH query")
     sql.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="Max rows to print (default 20)")
+    sql.add_argument(
+        "--counted",
+        required=True,
+        help="Plain-English note of what the query counted, printed under the answer",
+    )
     sql.add_argument("--json", action="store_true", help="Print JSON for bots")
 
     check = sub.add_parser("check", help="Flag vague words such as biggest, best, top, most")
@@ -197,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.limit < 1:
                 print("--limit must be at least 1", file=sys.stderr)
                 return 2
-            return cmd_sql(args.file, args.query, args.limit, args.json)
+            return cmd_sql(args.file, args.query, args.limit, args.json, args.counted)
         if args.command == "check":
             return cmd_check(args.question, args.json)
         parser.error("Unknown command")

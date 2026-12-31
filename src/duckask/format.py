@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 
 def json_default(value: Any) -> Any:
@@ -75,3 +77,31 @@ def token_line(full_tokens: int, answer_tokens: int) -> str:
         f"This answer: {answer_tokens} tokens | "
         f"Saved: {format_saved(full_tokens, answer_tokens)}%"
     )
+
+
+def clean_counted(text: str) -> str:
+    """Keep the caller's definition to one plain line."""
+    cleaned = " ".join((text or "").split())
+    if cleaned.lower().startswith("counted:"):
+        cleaned = cleaned.split(":", 1)[1].strip()
+    cleaned = cleaned.rstrip(".").strip()
+    if not cleaned:
+        raise ValueError(
+            "--counted needs a short plain-English description of what the query counted."
+        )
+    return cleaned
+
+
+def source_label(display: str) -> str:
+    """Short file or sheet name for the counted line."""
+    parsed = urlparse(display)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        name = Path(parsed.path).name
+        if name and name not in {"edit", "export", "pub"}:
+            return name
+        return display
+    return Path(display).name or display
+
+
+def counted_line(description: str, rows: int, source: str) -> str:
+    return f"Counted: {description}. Checked {rows:,} rows in {source}."
